@@ -1,0 +1,5 @@
+/bin/
+/node_modules/
+/internal/web/static/studio.js
+/evidence/
+.env

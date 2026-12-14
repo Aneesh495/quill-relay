@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -n "${QUILL_DATABASE_URL:-}" ]]; then exec "$@"; fi
+for exe in initdb pg_ctl createdb; do
+  command -v "$exe" >/dev/null || { echo "PostgreSQL executables are required or set QUILL_DATABASE_URL" >&2; exit 1; }
+done
+base="$(mktemp -d /tmp/quill-db.XXXXXXXX)"
+cleanup() { pg_ctl -D "$base/data" -m fast stop >/dev/null 2>&1 || :; rm -rf -- "$base"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+initdb -D "$base/data" -A trust -U quill --no-locale >/dev/null
+pg_ctl -D "$base/data" -l "$base/postgres.log" -o "-c listen_addresses='' -k $base -c max_connections=40 -c shared_buffers=32MB" -w start >/dev/null
+createdb -h "$base" -U quill quill
+QUILL_DATABASE_URL="host=$base user=quill dbname=quill sslmode=disable" "$@"
