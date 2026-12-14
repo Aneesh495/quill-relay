@@ -223,3 +223,9 @@ func (s *Store) Timeline(ctx context.Context, account string, after int64, limit
 		return event, err
 	})
 }
+
+func (s *Store) ServerVersion(ctx context.Context) (string, error) {
+	var version string
+	err := s.db.QueryRow(ctx, "SHOW server_version").Scan(&version)
+	return version, err
+}

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#202938">
+  <title>Quill Relay · Editorial studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script defer src="/studio.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="#desk"><span class="monogram" aria-hidden="true">Q</span><span>Quill Relay<small>Editorial studio</small></span></a>
+      <nav aria-label="Studio">
+        <a href="#desk">Editorial desk</a>
+        <a href="#research">Source review</a>
+        <a href="#compose">Composer</a>
+        <a href="#calendar">Calendar</a>
+        <a href="#ledger">Delivery ledger</a>
+        <a href="#policy">Account policy</a>
+      </nav>
+      <div class="rail-status"><span class="indicator"></span><div id="rail-mode">Connecting to PostgreSQL</div></div>
+    </aside>
+    <main>
+      <header class="pagebar">
+        <span id="account-label">Local workspace</span>
+        <div class="tools"><button id="reload" class="secondary">Refresh</button><button id="pause" class="secondary" disabled>Pause publisher</button></div>
+      </header>
+      <div id="message" role="status" aria-live="polite"></div>
+      <section data-page="desk">
+        <div class="heading">
+          <div><p class="kicker" id="today">Workspace</p><h1>Editorial desk</h1><p class="lead" id="topic">Loading account policy…</p></div>
+          <a class="button" href="#compose">New draft</a>
+        </div>
+        <div class="stats">
+          <article><p>Queued actions</p><strong id="queued-count">0</strong><small>Awaiting the worker</small></article>
+          <article><p>Held for review</p><strong id="held-count">0</strong><small>Policy decision recorded</small></article>
+          <article><p>Simulated sends</p><strong id="sent-count">0</strong><small>Provider receipt available</small></article>
+        </div>
+        <div class="desk-columns">
+          <article class="panel"><div class="panel-head"><div><h2>Delivery queue</h2><p>Scheduled actions and their current decisions</p></div><a href="#ledger">View ledger</a></div><div id="desk-queue"></div></article>
+          <article class="panel source-panel"><div class="panel-head"><div><h2>Source review</h2><p>Recent evidence clusters</p></div><a href="#research">Review</a></div><div id="desk-research"></div></article>
+        </div>
+        <article class="panel"><div class="panel-head"><div><h2>Upcoming slots</h2><p id="desk-zone"></p></div><a href="#calendar">Open calendar</a></div><div id="desk-slots" class="slot-list"></div></article>
+      </section>
+      <section data-page="research" hidden>
+        <div class="heading"><div><h1>Source review</h1><p class="lead">Inspect exact snapshots, related coverage, and freshness.</p></div></div>
+        <form class="bar" id="research-filter"><label>Topic<input name="topic" placeholder="All topics"></label><button class="secondary">Filter</button></form>
+        <div id="research-list" class="research-list"></div>
+        <details class="panel"><summary>Capture licensed or synthetic evidence</summary>
+          <form id="capture" class="form-grid">
+            <label>Source ID<input name="id" required></label><label>Evidence type<select name="kind"><option value="licensed">Licensed material</option><option value="rss">RSS item</option><option value="trend">Trend</option><option value="discovery">Outside conversation</option></select></label>
+            <label>Topic<input name="topic" required></label><label>Published at<input name="published" type="datetime-local" required></label>
+            <label>Title<input name="title" required></label><label>Source URL<input name="url" type="url" required></label>
+            <label class="wide">Exact snapshot text<textarea name="text" rows="3" required></textarea></label><button class="fit">Capture source</button>
+          </form>
+        </details>
+      </section>
+      <section data-page="compose" hidden>
+        <div class="heading"><div><h1>Composer</h1><p class="lead" id="voice"></p></div><button id="fresh-draft" class="secondary">Clear composer</button></div>
+        <div class="desk-columns">
+          <article class="panel"><form id="draft" class="form-grid">
+            <label>Draft ID<input name="id" required></label><label>Version<input name="version" type="number" min="1" value="1" required></label>
+            <label>Topic<input name="topic" required></label><label>Language tag<input name="language" value="en" required></label>
+            <label>Intent<select name="kind"><option value="evergreen">Evergreen</option><option value="alert">Source alert</option><option value="series">Series</option><option value="reply">Opt-in reply</option><option value="trend">Trend review</option><option value="discovery">Outside conversation review</option></select></label><label>Interaction ID<input name="interaction"></label>
+            <label class="wide">Post text <small>Separate thread parts with a blank line.</small><textarea name="body" rows="7" required></textarea></label>
+            <label class="wide">Citation receipts <small>One digest per line. Choose an item in Source review to prefill.</small><textarea name="citations" rows="2"></textarea></label>
+            <label class="check wide"><input type="checkbox" name="ai"> AI-generated reply</label>
+            <button class="fit">Save version</button>
+          </form></article>
+          <article class="panel"><div class="panel-head"><div><h2>Post preview</h2><p id="preview-count"></p></div></div><div id="preview"></div><div id="preview-citations"></div></article>
+        </div>
+        <article class="panel"><div class="panel-head"><div><h2>Draft history</h2><p>Edit a new version, approve the exact text, or queue it.</p></div></div><div id="draft-history"></div></article>
+        <details class="panel"><summary>Approve or schedule a draft version</summary>
+          <form id="approve" class="form-grid inline-form">
+            <label>Draft ID<input name="draft" required></label><label>Version<input name="version" type="number" min="1" required></label><label>Reviewer<input name="reviewer" value="editor" required></label><button class="fit">Approve</button>
+          </form>
+          <form id="schedule" class="form-grid inline-form">
+            <label>Action ID<input name="id" required></label><label>Draft ID<input name="draft" required></label><label>Version<input name="version" type="number" min="1" required></label><label>Due at<input name="due" type="datetime-local" required></label><small class="wide">The time picker uses your browser time zone.</small><button class="fit">Queue action</button>
+          </form>
+        </details>
+      </section>
+      <section data-page="calendar" hidden>
+        <div class="heading"><div><h1>Calendar</h1><p class="lead" id="calendar-zone"></p></div><button id="tick" class="button">Run due work</button></div>
+        <article class="panel"><div class="panel-head"><div><h2>Seven-day preview</h2><p>Slots reflect quiet hours, timezone rules and the calendar cap.</p></div></div><div id="calendar-slots" class="slot-list"></div></article>
+        <article class="panel"><div class="panel-head"><div><h2>Recurring series</h2><p>Series slots reuse an approved draft version. Duplicate content is held.</p></div></div><div id="series-list"></div>
+          <form id="series" class="form-grid inline-form"><label>Series ID<input name="id" required></label><label>Draft ID<input name="draft" required></label><label>Version<input name="version" type="number" min="1" required></label><label>Start after<input name="cursor" type="datetime-local" required></label><button class="fit">Create series</button></form>
+        </article>
+      </section>
+      <section data-page="ledger" hidden>
+        <div class="heading"><div><h1>Delivery ledger</h1><p class="lead">Policy outcomes, outbox state, and simulated receipts.</p></div><button id="load-events" class="secondary">Load next events</button></div>
+        <article class="panel"><div class="panel-head"><div><h2>Actions</h2><p id="ledger-mode"></p></div></div><div id="all-queue"></div></article>
+        <article class="panel"><div class="panel-head"><div><h2>Timeline</h2><p>Expand an event to inspect its recorded facts.</p></div></div><div id="events"></div></article>
+        <article class="panel"><div class="panel-head"><div><h2>Sandbox receipts</h2></div></div><div id="receipts"></div></article>
+      </section>
+      <section data-page="policy" hidden>
+        <div class="heading"><div><h1>Account policy</h1><p class="lead">Set editorial defaults, source permissions and calendar limits.</p></div><button id="export" class="secondary">Export policy</button></div>
+        <article class="panel"><form id="policy" class="form-grid">
+          <label>Topic<input name="topic" required></label><label>Language tag<input name="language" required></label><label class="wide">Voice<textarea name="voice" rows="2" required></textarea></label>
+          <label>Evergreen mix %<input name="evergreen" type="number" min="0" max="100" required></label><label>Source alert mix %<input name="alert" type="number" min="0" max="100" required></label>
+          <label>Series mix %<input name="series" type="number" min="0" max="100" required></label><label>Citation freshness (hours)<input name="freshHours" type="number" min="1" max="8760" required></label>
+          <label>IANA time zone<input name="zone" required></label><label>Cadence<select name="preset"><option>10m</option><option>20m</option><option>30m</option><option>hourly</option><option>daily</option><option>twice-daily</option><option>thrice-daily</option><option>weekly</option><option>twice-weekly</option><option>thrice-weekly</option><option>custom</option></select></label>
+          <label>Custom weekdays <small>0 = Sunday. Empty means every day.</small><input name="days" placeholder="1,3,5"></label><label>Custom times <small>Comma-separated HH:MM.</small><input name="times" placeholder="09:00,15:30"></label>
+          <label>Quiet starts<input name="quietStart" type="time"></label><label>Quiet ends<input name="quietEnd" type="time"></label>
+          <label>Missed slots<select name="missed"><option value="skip">Skip</option><option value="catch-up">Catch up</option></select></label><label>Catch-up limit<input name="catchUp" type="number" min="0" max="144" required></label>
+          <label>Daily calendar slots<input name="dailySlots" type="number" min="1" max="144" required></label><label>Daily send cap<input name="dailyCap" type="number" min="1" max="144" required></label>
+          <label class="wide">Source allowlist <small>One ID, HTTPS feed URL and license per row, separated by tabs.</small><textarea name="sources" rows="3"></textarea></label>
+          <label class="check"><input type="checkbox" name="replies"> Enable eligible sandbox replies</label><label class="check"><input type="checkbox" name="paused"> Pause this account</label>
+          <button class="fit">Save policy</button>
+        </form></article>
+        <details class="panel"><summary>Import a versioned policy</summary><form id="import" class="form-grid"><label class="wide">Policy JSON<textarea name="policy" rows="8" required></textarea></label><button class="fit">Import policy</button></form></details>
+        <details class="panel"><summary>Consent and sandbox interactions</summary>
+          <form id="consent" class="form-grid inline-form"><label>Actor ID<input name="actor" required></label><label class="check"><input name="allowed" type="checkbox"> Opted in</label><button class="fit">Record consent</button></form>
+          <form id="interaction" class="form-grid inline-form"><label>Interaction ID<input name="id" required></label><label>Actor ID<input name="actor" required></label><label class="check"><input name="invited" type="checkbox"> Directly requested</label><button class="fit">Capture interaction</button></form>
+        </details>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
