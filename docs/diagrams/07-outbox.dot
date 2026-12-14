@@ -1,0 +1,16 @@
+digraph architecture {
+  graph [rankdir=LR, bgcolor="#f6f4ed", pad=.18, nodesep=.22, ranksep=.36, fontname="sans-serif"]
+  node [shape=box, style="filled,rounded", fillcolor="#fffefa", color="#87918a", fontcolor="#242d3a", fontname="sans-serif", margin=".11,.08"]
+  edge [color="#61766b", fontcolor="#305747", fontsize=10, fontname="sans-serif", arrowsize=.65]
+queued [label="queued"]
+  unknown [label="unknown\nFenced reservation"]
+  sent [label="sent"]
+  held [label="held"]
+  cancelled [label="cancelled"]
+  queued -> unknown [label=" reserve"]
+  queued -> cancelled [label=" cancel"]
+  queued -> held [label=" deny"]
+  unknown -> held [label=" deny on recheck"]
+  unknown -> sent [label=" receipt found"]
+  unknown -> queued [label=" explicit 429 / verified absence"]
+}

@@ -1,0 +1,95 @@
+name: Verify and publish preview
+on:
+  push:
+    branches: [main]
+    tags: ['v*-preview.*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17.11-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+        env:
+          POSTGRES_USER: quill
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: quill
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U quill"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      QUILL_DATABASE_URL: postgres://quill:fixture@127.0.0.1:5432/quill?sslmode=disable
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.25.6'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.21.0'
+          cache: npm
+      - run: make bootstrap test
+      - run: npx --no-install playwright-core install chromium --with-deps
+      - run: make browser
+      - if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          test "$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)" = "$source_sha"
+          make build VERSION="$TAG"
+          mkdir -p evidence/release
+          export ZONEINFO="$(go env GOROOT)/lib/time/zoneinfo.zip"
+          /usr/bin/time -v bin/quill acceptance "$source_sha" evidence/quill-relay-acceptance.json.gz > evidence/verification.json 2> evidence/resource-use.txt
+          cp evidence/quill-relay-acceptance.json.gz evidence/release/
+          cp evidence/verification.json evidence/resource-use.txt evidence/release/
+          cp evidence/browser/*.png evidence/browser/browser.json evidence/release/
+          scripts/package-preview "$TAG" "$source_sha" evidence/release
+          cp docs/preview-notes.md evidence/release/RELEASE-NOTES.md
+          printf '\nSource commit: %s\n\nWorkflow: %s/%s/actions/runs/%s\n' \
+            "$source_sha" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> evidence/release/RELEASE-NOTES.md
+          (cd evidence/release && sha256sum -- * > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: preview-evidence
+          path: |
+            evidence/resource-use.txt
+            evidence/browser/
+            evidence/release/
+          if-no-files-found: ignore
+          retention-days: 7
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: preview-evidence
+          path: staging
+      - name: Publish checksummed prerelease
+        run: |
+          set -euo pipefail
+          cd staging/release
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "Quill Relay $TAG" --notes-file RELEASE-NOTES.md ./*
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | @csv')" = 'false,true'
+          mkdir "$RUNNER_TEMP/published-quill"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published-quill"
+          (cd "$RUNNER_TEMP/published-quill" && sha256sum -c SHA256SUMS)

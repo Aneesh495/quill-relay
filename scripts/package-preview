@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tag="${1:?tag required}"
+source_sha="${2:?source SHA required}"
+destination="${3:?destination required}"
+mkdir -p "$destination"
+destination="$(cd "$destination" && pwd)"
+stage="$(mktemp -d "${RUNNER_TEMP:-/tmp}/quill-package.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+printf 'Source %s\nTag %s\n' "$source_sha" "$tag" > "$destination/BUILD-PROVENANCE.txt"
+for target in linux-amd64 darwin-arm64; do
+  root="$stage/$target/quill-relay"
+  mkdir -p "$root"
+  CGO_ENABLED=0 GOOS="${target%-*}" GOARCH="${target#*-}" go build -trimpath \
+    -ldflags="-s -w -X main.version=$tag" -o "$root/quill" ./cmd/quill
+  cp docs/package-readme.md "$root/README.md"
+  cp scripts/local-db "$root/local-db"
+  chmod +x "$root/local-db"
+  printf '%s\n' "$source_sha" > "$root/SOURCE_SHA"
+  go version -m "$root/quill" >> "$destination/BUILD-PROVENANCE.txt"
+  tar -czf "$destination/quill-relay-$target.tar.gz" -C "$stage/$target" quill-relay
+done
+mkdir "$stage/installed"
+tar -xzf "$destination/quill-relay-linux-amd64.tar.gz" -C "$stage/installed"
+(
+  cd "$stage/installed/quill-relay"
+  [[ "$(./quill version)" == "$tag" ]]
+  [[ "$(cat SOURCE_SHA)" == "$source_sha" ]]
+  ./quill demo packaged-preview > "$destination/package-demo.json"
+  if ./quill bootstrap unexpected; then
+    echo "Packaged executable unexpectedly accepted an invalid argument." >&2; exit 1
+  fi
+  ./quill verify "$source_sha" "$destination/quill-relay-acceptance.json.gz" > "$destination/packaged-verification.json"
+)
