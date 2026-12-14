@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -132,8 +133,8 @@ func run(ctx context.Context, args []string) error {
 		if len(args) != 4 {
 			return errors.New(usage)
 		}
-		var revision int
-		if _, err = fmt.Sscanf(args[2], "%d", &revision); err != nil {
+		revision, err := strconv.Atoi(args[2])
+		if err != nil {
 			return err
 		}
 		file, err := os.Open(args[3])
@@ -141,7 +142,15 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		defer file.Close()
-		decoder := json.NewDecoder(io.LimitReader(file, 256<<10))
+		const maxPolicy = 256 << 10
+		info, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxPolicy {
+			return errors.New("policy import requires a regular file no larger than 256 KiB")
+		}
+		decoder := json.NewDecoder(io.LimitReader(file, maxPolicy))
 		decoder.DisallowUnknownFields()
 		var policy quill.Policy
 		if err = decoder.Decode(&policy); err != nil {
