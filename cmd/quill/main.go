@@ -4,13 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/Aneesh495/quill-relay/internal/evidence"
 	"github.com/Aneesh495/quill-relay/internal/quill"
+	"github.com/Aneesh495/quill-relay/internal/web"
+	"github.com/Aneesh495/quill-relay/internal/xread"
 )
 
 var version = "dev"
@@ -23,13 +30,61 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+const usage = "usage: quill version | bootstrap | demo [account] | serve [flags] | work [flags] | policy-export ACCOUNT | policy-import ACCOUNT REVISION FILE | rss ACCOUNT SOURCE TOPIC | x-preflight [query] | acceptance SOURCE FILE | verify SOURCE FILE"
+
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: quill version | bootstrap | demo [account]")
+		return errors.New(usage)
 	}
-	if args[0] == "version" {
+	switch args[0] {
+	case "version":
 		fmt.Println(version)
 		return nil
+	case "acceptance", "verify":
+		if len(args) != 3 {
+			return errors.New(usage)
+		}
+		var captured evidence.Evidence
+		var err error
+		if args[0] == "acceptance" {
+			dsn := os.Getenv("QUILL_DATABASE_URL")
+			if dsn == "" {
+				return errors.New("QUILL_DATABASE_URL is required")
+			}
+			captured, err = evidence.Capture(ctx, dsn, args[1])
+			if err == nil {
+				err = evidence.Write(args[2], captured)
+			}
+		} else {
+			captured, err = evidence.Read(args[2])
+		}
+		if err != nil {
+			return err
+		}
+		summary, err := evidence.Verify(captured, args[1])
+		if err != nil {
+			return err
+		}
+		summary.NegativeControls, err = evidence.Negative(captured)
+		if err != nil {
+			return err
+		}
+		return output(summary)
+	case "x-preflight":
+		if len(args) > 2 {
+			return errors.New(usage)
+		}
+		var query string
+		if len(args) == 2 {
+			query = args[1]
+		}
+		client := xread.New(os.Getenv("QUILL_X_ACCOUNT_ID"), os.Getenv("QUILL_X_USER_TOKEN"))
+		report, search, err := client.Check(ctx, query)
+		if printErr := output(map[string]any{"preflight": report, "search": search}); printErr != nil {
+			return printErr
+		}
+		return err
 	}
 	dsn := os.Getenv("QUILL_DATABASE_URL")
 	if dsn == "" {
@@ -45,8 +100,14 @@ func run(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "bootstrap":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
 		return nil
 	case "demo":
+		if len(args) > 2 {
+			return errors.New(usage)
+		}
 		account := "demo-" + time.Now().UTC().Format("20060102T150405.000000")
 		if len(args) == 2 {
 			account = args[1]
@@ -56,12 +117,141 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return output(result)
+	case "serve", "work":
+		return studio(ctx, db, args[0], args[1:])
+	case "policy-export":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		account, err := db.Account(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return output(account.Policy)
+	case "policy-import":
+		if len(args) != 4 {
+			return errors.New(usage)
+		}
+		var revision int
+		if _, err = fmt.Sscanf(args[2], "%d", &revision); err != nil {
+			return err
+		}
+		file, err := os.Open(args[3])
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		decoder := json.NewDecoder(io.LimitReader(file, 256<<10))
+		decoder.DisallowUnknownFields()
+		var policy quill.Policy
+		if err = decoder.Decode(&policy); err != nil {
+			return err
+		}
+		if err = decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+			return errors.New("expected one policy JSON object")
+		}
+		account, err := db.PutPolicy(ctx, args[1], revision, policy, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		return output(account)
+	case "rss":
+		if len(args) != 4 {
+			return errors.New(usage)
+		}
+		sources, err := db.FetchFeed(ctx, args[1], args[2], args[3], time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		return output(sources)
 	default:
-		return fmt.Errorf("unknown command %q", args[0])
+		return errors.New(usage)
 	}
 }
 func output(value any) error {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
+}
+func studio(ctx context.Context, db *quill.Store, command string, args []string) error {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	account := flags.String("account", "editorial", "account ID")
+	address := flags.String("listen", "127.0.0.1:7345", "IPv4 loopback HTTP address")
+	mode := flags.String("mode", "disabled", "disabled or sandbox")
+	at := flags.String("at", "", "freeze the virtual sandbox clock at RFC3339 time")
+	useDemo := flags.Bool("demo", false, "initialize the account with the virtual week")
+	interval := flags.Duration("interval", 0, "worker interval, zero for one pass")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || !quill.ID(*account) || (*mode != "disabled" && *mode != "sandbox") || *interval < 0 || (*interval > 0 && *interval < time.Second) {
+		return errors.New("invalid account, mode or interval")
+	}
+	var clock func() time.Time
+	if *at != "" {
+		if *mode != "sandbox" || *interval != 0 {
+			return errors.New("frozen clock requires one-shot or browser sandbox mode")
+		}
+		now, err := time.Parse(time.RFC3339, *at)
+		if err != nil {
+			return err
+		}
+		clock = func() time.Time { return now }
+	} else {
+		clock = time.Now
+	}
+	_, err := db.Account(ctx, *account)
+	if problem, ok := quill.AsProblem(err); ok && problem.Code == "missing" {
+		if *useDemo {
+			if *mode != "sandbox" {
+				return errors.New("demo requires sandbox mode")
+			}
+			_, err = db.Demo(ctx, *account)
+		} else {
+			_, err = db.PutPolicy(ctx, *account, 0, quill.ExamplePolicy(), clock())
+		}
+	}
+	if err != nil {
+		return err
+	}
+	ui := web.Studio{DB: db, Account: *account, Mode: *mode, Clock: clock}
+	if command == "work" {
+		for {
+			result, err := ui.Tick(ctx, 500, clock())
+			if err != nil {
+				return err
+			}
+			if err = output(result); err != nil || *interval == 0 {
+				return err
+			}
+			timer := time.NewTimer(*interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(*address)
+	if err != nil || host != "127.0.0.1" {
+		return errors.New("studio requires the IPv4 loopback address 127.0.0.1")
+	}
+	socket, err := net.Listen("tcp", *address)
+	if err != nil {
+		return err
+	}
+	defer socket.Close()
+	server := &http.Server{Handler: ui.Handler(socket.Addr().String()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 45 * time.Second}
+	go func() {
+		<-ctx.Done()
+		wait, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(wait)
+	}()
+	fmt.Fprintln(os.Stderr, "Quill Relay at http://"+socket.Addr().String())
+	if err = server.Serve(socket); errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }

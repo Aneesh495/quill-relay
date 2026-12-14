@@ -1,0 +1,8 @@
+{
+  "name": "quill-relay-studio",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {"node": "24.x"},
+  "scripts": {"build": "tsc", "browser": "node scripts/browser.mjs"},
+  "devDependencies": {"playwright-core": "1.56.1", "typescript": "5.9.3"}
+}
