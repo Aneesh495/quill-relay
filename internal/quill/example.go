@@ -21,6 +21,7 @@ type DemoResult struct {
 	Actions  []Action          `json:"actions"`
 	Receipts []ProviderReceipt `json:"receipts"`
 	Timeline []Event           `json:"timeline"`
+	Calls    []ProviderCall    `json:"sandboxCalls"`
 }
 
 // Demo uses a fresh account and the same store, worker and source contracts as the studio.
@@ -89,6 +90,10 @@ func (s *Store) Demo(ctx context.Context, account string) (DemoResult, error) {
 		return out, err
 	}
 	out.Receipts, err = s.Receipts(ctx, account, "", 100)
+	if err != nil {
+		return out, err
+	}
+	out.Calls, err = s.ProviderCalls(ctx, account, 0, 100)
 	if err != nil {
 		return out, err
 	}

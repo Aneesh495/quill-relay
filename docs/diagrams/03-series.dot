@@ -4,6 +4,8 @@ digraph architecture {
   edge [color="#61766b", fontcolor="#305747", fontsize=10, fontname="sans-serif", arrowsize=.65]
 clock [label="Worker clock"]
   series [label="Account lock + stored cursor"]
+  edition [label="Set latest approved edition"]
+  edition -> series [label=" cursor preserved"]
   select [label="Choose due slots inside catch-up limit"]
   insert [label="Insert derived action IDs"]
   update [label="Advance cursor in same transaction"]

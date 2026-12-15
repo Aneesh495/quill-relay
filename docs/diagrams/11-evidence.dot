@@ -2,10 +2,12 @@ digraph architecture {
   graph [rankdir=LR, bgcolor="#f6f4ed", pad=.18, nodesep=.22, ranksep=.36, fontname="sans-serif"]
   node [shape=box, style="filled,rounded", fillcolor="#fffefa", color="#87918a", fontcolor="#242d3a", fontname="sans-serif", margin=".11,.08"]
   edge [color="#61766b", fontcolor="#305747", fontsize=10, fontname="sans-serif", arrowsize=.65]
-bundle [label="Captured results\nSource, inputs, ledger, receipts"]
+bundle [label="Captured results\nSource, inputs, ledger, receipts, calls"]
   cal [label="UTC-minute calendar oracle"]
   replay [label="Reconstruct consent, citation,\nduplicate and approval facts"]
   fault [label="Independent expected fault matrix"]
+  calls [label="Provider calls matched to receipts"]
+  bundle -> calls
   negative [label="Rehashed false allow controls"]
   bundle -> cal
   bundle -> replay

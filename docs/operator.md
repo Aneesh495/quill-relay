@@ -25,6 +25,12 @@ bin/quill policy-import editorial 1 editorial-policy.json
 
 The import takes the current account revision, shown on the studio toolbar. Use 0 to create a new account. A stale revision is rejected. The built-in `field-notes.example` is a synthetic namespace. Replace it with an authorized feed before requesting an actual HTTP fetch. RSS input is limited to 1 MiB, 100 dated items, verified HTTPS on port 443 and public destinations. Capture supports licensed and synthetic text.
 
+## Set copy rules and rotate a series
+
+In Account policy, set an optional per-part character limit and list any blocked phrases, one per line. The composer counts Unicode code points, matches whole phrases case-insensitively across punctuation, and checks common language scripts in substantial copy. Languages that share a script still require editorial review. The worker rechecks rules when publishing a queued version.
+
+In Calendar, use **Change edition** on an existing series and enter the latest approved series draft and version. The next materialized slot uses that edition. Existing intents keep their pinned draft and remain subject to current policy and supersession checks. The calendar compares queued content counts for the next seven days with your mix targets.
+
 ## Pause or revoke
 
 Use **Pause publisher** to take a global database pause. This serializes with workers and applies across every account in the database. The account policy's pause flag affects only that account. If a provider acceptance is already committed, the worker may still record its reconciliation. Confirm the recorded global pause in the timeline. Resume dispatch after reviewing holds. Queued actions are rechecked before any dispatch.
@@ -35,7 +41,7 @@ For X preflight credentials, revoke the connected app or token through X and rem
 
 ## Recover interrupted delivery
 
-An unknown send has a reservation or an ambiguous response. Inspect the timeline first. The simulator checks the independent receipt store by delivery key. A matching receipt confirms delivery, and known absence allows requeue. The worker records explicit 429 responses and waits sixty virtual seconds before retry. Six attempts exhaust the preview budget. Policy holds require an intentional new queue operation once the reason is resolved. [Outbox transitions](diagrams/07-outbox.png)
+An unknown send has a reservation or an ambiguous response. Inspect the timeline and the simulated provider calls. The simulator checks the independent receipt store by delivery key. A matching receipt confirms delivery, and known absence allows requeue. The worker records explicit 429 responses and waits sixty virtual seconds before retry. Six attempts exhaust the preview budget. Policy holds require an intentional new queue operation once the reason is resolved. [Outbox transitions](diagrams/07-outbox.png)
 
 ## Optional X preflight
 

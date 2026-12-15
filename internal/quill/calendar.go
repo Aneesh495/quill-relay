@@ -176,6 +176,7 @@ func resolve(wall time.Time, loc *time.Location, offsets []int) time.Time {
 // Preview enumerates (after, through]. A nonexistent wall slot is skipped, a
 // repeated slot uses its first instant, and the cap counts local slots from midnight.
 func Preview(cal Calendar, after, through time.Time) ([]Slot, error) {
+	after, through = after.UTC(), through.UTC()
 	p, err := compileCalendar(cal)
 	if err != nil {
 		return nil, err

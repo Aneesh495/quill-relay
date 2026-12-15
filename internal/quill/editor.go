@@ -176,7 +176,7 @@ type Draft struct {
 }
 
 func editorialText(text string) bool {
-	return bounded(text, 250) && !strings.ContainsAny(text, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") &&
+	return bounded(text, maxPartCharacters) && !strings.ContainsAny(text, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") &&
 		!strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' })
 }
 
@@ -230,6 +230,9 @@ func (s *Store) SaveDraft(ctx context.Context, account string, d Draft, now time
 		}
 		if d.Language != a.Policy.Language {
 			return invalid("draft language differs from policy")
+		}
+		if issue := a.Policy.CheckCopy(d.Parts); issue != nil {
+			return issue
 		}
 		var last int
 		if err = tx.QueryRow(ctx, "SELECT coalesce(max(version),0) FROM drafts WHERE account=$1 AND id=$2", account, d.ID).Scan(&last); err != nil {

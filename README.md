@@ -1,6 +1,6 @@
 # Quill Relay
 
-Quill Relay schedules editorial posts and records why each one was accepted or held. The TypeScript studio manages source receipts, versioned drafts, a civil-time calendar, and reply consent. The Go worker uses a PostgreSQL outbox and a simulated provider that can lose an acknowledgement after accepting a post.
+Quill Relay schedules editorial posts and records why each one was accepted or held. The TypeScript studio manages source receipts, versioned drafts, a civil-time calendar, and reply consent. The Go worker uses a PostgreSQL outbox and a simulated provider that can lose an acknowledgement after accepting a post. The studio can enforce copy rules, update an approved series edition, and compare the next week’s queue with the account’s editorial mix.
 
 ![Quill Relay system architecture](docs/diagrams/01-system.png)
 

@@ -26,10 +26,12 @@ type Summary struct {
 	CalendarSlots     int            `json:"calendarSlots"`
 	StressIntents     int            `json:"stressIntents"`
 	StressReceipts    int            `json:"stressReceipts"`
+	StressCalls       int            `json:"stressProviderCalls"`
 	StressStates      map[string]int `json:"stressStates"`
 	DemoReceipts      int            `json:"demoReceipts"`
 	EditorialReceipts int            `json:"editorialReceipts"`
 	NegativeControls  []string       `json:"negativeControls,omitempty"`
+	Timings           []Timing       `json:"timings"`
 	Live              string         `json:"live"`
 }
 
@@ -187,15 +189,18 @@ func (l *ledger) factCheck(act quill.Action, event quill.Event, receipt quill.De
 		}
 	}
 	provider := "sandbox"
-	if l.account == "edition" && act.ID == "disabled" {
+	if act.ID == "disabled" {
 		provider = "disabled"
 	}
-	expected := quill.Facts{Rule: "x-automation-2026-04/quill-1", PolicyRevision: l.policy.Revision, DraftHash: quill.Hash(d), Kind: d.Kind,
+	expected := quill.Facts{Rule: "x-automation-2026-04/quill-2", PolicyRevision: l.policy.Revision, DraftHash: quill.Hash(d), Kind: d.Kind,
 		Provider: provider, Disabled: provider == "disabled", Paused: l.global || p.Paused, Approved: hasApproval && !approved.After(clock),
 		Latest: l.latest[d.ID] == d.Version, LanguageOK: d.Language == p.Language, Quiet: quiet, Capped: otherDay >= p.DailyCap, CitationOK: true,
 		Invited:   hasInteraction && incoming.Invited && !incoming.At.After(clock),
 		Consented: hasConsent && consent.Allowed && !consent.At.After(clock), Replies: p.Replies, AI: d.AI,
 		DuplicateBody: otherBody > 0, DuplicateReply: d.Interaction != "" && otherInteraction > 0}
+	if issue := p.CheckCopy(d.Parts); issue != nil {
+		expected.CopyIssue = issue.Code
+	}
 	for _, digest := range d.Citations {
 		src, ok := l.citations[digest]
 		authorized := slices.ContainsFunc(p.Sources, func(rule quill.SourceRule) bool { return rule.ID == src.ID && rule.License == src.License })
@@ -224,7 +229,7 @@ func (l *ledger) factCheck(act quill.Action, event quill.Event, receipt quill.De
 		{d.Kind == "reply" && expected.DuplicateReply, "interaction_already_answered"},
 		{expected.Disabled, "provider_disabled"}, {expected.Paused, "publisher_paused"},
 		{!expected.Approved, "approval_required"}, {!expected.Latest, "superseded_draft"},
-		{!expected.LanguageOK, "language_policy_changed"}, {!expected.CitationOK, "citation_stale_or_unapproved"},
+		{!expected.LanguageOK, "language_policy_changed"}, {expected.CopyIssue != "", expected.CopyIssue}, {!expected.CitationOK, "citation_stale_or_unapproved"},
 		{expected.Quiet, "quiet_hours"}, {expected.Capped, "account_daily_cap"}, {expected.DuplicateBody, "duplicate_publication"},
 	}
 	outcome := "allow"
@@ -427,7 +432,11 @@ func Verify(e Evidence, source string) (Summary, error) {
 		return s, err
 	}
 	for _, campaign := range []quill.DemoResult{e.Demo, e.Editorial} {
-		if _, err = replay(campaign); err != nil {
+		state, err := replay(campaign)
+		if err != nil {
+			return s, err
+		}
+		if err = verifyProviderCalls(campaign, state); err != nil {
 			return s, err
 		}
 	}
@@ -438,7 +447,7 @@ func Verify(e Evidence, source string) (Summary, error) {
 	}
 	if err = expectActions(e.Editorial, map[string]string{
 		"corrected": "confirmed", "disabled": "provider_disabled", "original": "superseded_draft", "outside": "manual_reply_only",
-		"reply": "confirmed", "stale": "citation_stale_or_unapproved",
+		"reply": "confirmed", "stale": "citation_stale_or_unapproved", "style": "style_policy_violation",
 	}); err != nil {
 		return s, err
 	}
@@ -454,11 +463,15 @@ func Verify(e Evidence, source string) (Summary, error) {
 	if err != nil {
 		return s, err
 	}
+	if err = verifyProviderCalls(e.Stress, l); err != nil {
+		return s, err
+	}
 	s.StressStates = make(map[string]int)
 	s.StressIntents = len(e.Stress.Actions)
 	s.StressReceipts = len(e.Stress.Receipts)
-	if s.StressIntents != intents || s.StressReceipts != intents*6/10 || len(l.incoming) != intents*3/10 {
-		return s, fmt.Errorf("stress counters differ: %d intents, %d receipts, %d unique interactions", s.StressIntents, s.StressReceipts, len(l.incoming))
+	s.StressCalls = len(e.Stress.Calls)
+	if s.StressIntents != intents || s.StressReceipts != intents*6/10 || s.StressCalls != intents*7/10 || len(l.incoming) != intents*3/10 {
+		return s, fmt.Errorf("stress counters differ: %d intents, %d receipts, %d calls, %d unique interactions", s.StressIntents, s.StressReceipts, s.StressCalls, len(l.incoming))
 	}
 	for n, a := range e.Stress.Actions {
 		reasons := []string{"confirmed", "reconciled_present", "confirmed", "confirmed", "opt_in_required_or_revoked",
@@ -502,6 +515,7 @@ func Verify(e Evidence, source string) (Summary, error) {
 			return s, errors.New("invalid timing stage")
 		}
 	}
+	s.Timings = append(slices.Clone(e.Timings), e.Research.CaptureTiming, e.Research.GroupTiming)
 	return s, nil
 }
 
@@ -537,6 +551,10 @@ func verifyResearch(r ResearchCase, events []quill.Event) error {
 		}
 		captures[source.URL+"#"+source.Topic] = source
 	}
+	if len(captures) != 5 || r.CaptureTiming.Feature != "source-capture" || r.GroupTiming.Feature != "source-grouping" ||
+		r.CaptureTiming.Count != len(captures) || r.GroupTiming.Count != len(captures) || r.CaptureTiming.NS <= 0 || r.GroupTiming.NS <= 0 {
+		return errors.New("expected timing for capture and grouping of five recorded snapshots")
+	}
 	site := "https://field-notes.example/"
 	primary := captures[site+"station#Infrastructure"]
 	sameURL := captures[site+"station#Transit"]
@@ -559,8 +577,9 @@ func Negative(e Evidence) ([]string, error) {
 		{"market", "trend_review_only", e.Demo}, {"outside", "manual_reply_only", e.Editorial},
 		{"hours", "opt_in_required_or_revoked", e.Demo}, {"action-00005", "interaction_already_answered", e.Stress},
 		{"action-00008", "written_x_approval_missing", e.Stress},
+		{"style", "style_policy_violation", e.Editorial},
 	}
-	out := make([]string, 0, len(controls)+1)
+	out := make([]string, 0, len(controls)+2)
 	for _, test := range controls {
 		events := slices.Clone(test.test.Timeline)
 		changed := false
@@ -609,5 +628,21 @@ func Negative(e Evidence) ([]string, error) {
 	if !changed || err == nil || !strings.Contains(err.Error(), "decision facts differ") {
 		return nil, errors.New("prior consent mutation escaped replay")
 	}
-	return append(out, "authoritative_consent_changed"), nil
+	out = append(out, "authoritative_consent_changed")
+
+	// Adding a second provider call leaves the original idempotent receipt
+	// untouched. Rehash the whole bundle to exercise the independent call check.
+	if len(e.Demo.Calls) != 1 {
+		return nil, errors.New("duplicate call control requires one baseline provider call")
+	}
+	repeated := e.Demo.Calls[0]
+	repeated.Sequence++
+	repeated.At = repeated.At.Add(time.Second)
+	e.Demo.Calls = append(slices.Clone(e.Demo.Calls), repeated)
+	e.Digest = ""
+	e.Digest = quill.Hash(e)
+	if _, err = Verify(e, e.Source); err == nil || !strings.Contains(err.Error(), "unexpected provider call after acceptance") {
+		return nil, fmt.Errorf("duplicate provider call control escaped: %v", err)
+	}
+	return append(out, "duplicate_provider_call"), nil
 }
