@@ -1,6 +1,6 @@
 # Data contracts
 
-The studio and CLI use the same Go and PostgreSQL domain logic. The operator-facing REST handlers are in [server.go](../internal/web/server.go). Schema version 1 is initialized transactionally under an advisory lock. Use a dedicated database. [Database schema](../internal/quill/schema.sql)
+The studio and CLI use the same Go and PostgreSQL domain logic. The operator-facing REST handlers are in [server.go](../internal/web/server.go). Schema version 2 is applied transactionally under an advisory lock. Preview 1 databases upgrade in place. Provider-call records begin after the upgrade. Use a dedicated database. [Database schema](../internal/quill/schema.sql)
 
 | Record | Identity | Updates |
 | --- | --- | --- |
@@ -11,9 +11,11 @@ The studio and CLI use the same Go and PostgreSQL domain logic. The operator-fac
 | Consent | Account and actor | Later observations win. A revocation wins at the same timestamp. |
 | Scheduled intent | Account and action ID | Queued actions can be cancelled or moved. The delivery key survives rescheduling. |
 | Provider receipt | Delivery key | Immutable sandbox acceptance row committed independently of the outbox. |
+| Sandbox provider call | Provider-side sequence | Recorded per call, with rate limit or acceptance outcome. Repeated calls remain visible when the receipt key deduplicates acceptance. |
+| Series edition | Account and series ID | An edition swap checks the expected draft version, preserves the cursor and leaves materialized actions pinned. |
 | Timeline event | Sequence | Append-only with typed details. Decision records include policy revision, ruleset, draft hash, facts and outcome. |
 
-The calendar returns `(after, through]` and reports the source wall time with its offset. The scheduler uses the first fold instant and drops missing wall times. Quiet hours are start-inclusive and end-exclusive. Caps apply to local civil dates. Manually queued actions are evaluated at dispatch time, including after a 429. The policy's content mix expresses editorial planning targets. [Calendar implementation](../internal/quill/calendar.go)
+The calendar returns `(after, through]` and reports the source wall time with its offset. The scheduler uses the first fold instant and drops missing wall times. Quiet hours are start-inclusive and end-exclusive. Caps apply to local civil dates. Manually queued actions are evaluated at dispatch time, including after a 429. The content-mix report counts queued evergreen, alert and series intents in the same seven-day window. Its target percentages come from the current policy. [Calendar implementation](../internal/quill/calendar.go)
 
 Action states are `queued`, `unknown`, `sent`, `held`, and `cancelled`. Holds are review decisions. A corrected draft or renewed authority can be queued using a new intent ID. The UI reports up to 300 action records and pages timeline events separately. [Outbox implementation](../internal/quill/outbox.go)
 

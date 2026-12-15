@@ -15,7 +15,7 @@ import (
 
 const Version = 1
 const RuleURL = "https://help.x.com/en/rules-and-policies/x-automation"
-const RuleSet = "x-automation-2026-04/quill-1"
+const RuleSet = "x-automation-2026-04/quill-2"
 
 type Problem struct {
 	Code    string `json:"code"`
@@ -52,6 +52,7 @@ type Policy struct {
 	Topic      string       `json:"topic"`
 	Voice      string       `json:"voice"`
 	Language   string       `json:"language"`
+	Style      *Style       `json:"style,omitempty"`
 	Mix        Mix          `json:"mix"`
 	Calendar   Calendar     `json:"calendar"`
 	DailyCap   int          `json:"dailyCap"`
@@ -78,6 +79,9 @@ func bounded(s string, n int) bool {
 func (p Policy) Validate() error {
 	if p.Version != Version || !bounded(p.Topic, 120) || !bounded(p.Voice, 300) || !Language(p.Language) {
 		return invalid("policy requires version 1, topic, voice and language code")
+	}
+	if err := p.Style.validate(); err != nil {
+		return err
 	}
 	if min(p.Mix.Evergreen, p.Mix.Alert, p.Mix.Series) < 0 || max(p.Mix.Evergreen, p.Mix.Alert, p.Mix.Series) > 100 ||
 		p.Mix.Evergreen+p.Mix.Alert+p.Mix.Series != 100 {

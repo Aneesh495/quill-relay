@@ -84,7 +84,8 @@
       <section data-page="calendar" hidden>
         <div class="heading"><div><h1>Calendar</h1><p class="lead" id="calendar-zone"></p></div><button id="tick" class="button">Run due work</button></div>
         <article class="panel"><div class="panel-head"><div><h2>Seven-day preview</h2><p>Slots reflect quiet hours, timezone rules and the calendar cap.</p></div></div><div id="calendar-slots" class="slot-list"></div></article>
-        <article class="panel"><div class="panel-head"><div><h2>Recurring series</h2><p>Series slots reuse an approved draft version. Duplicate content is held.</p></div></div><div id="series-list"></div>
+        <article class="panel"><div class="panel-head"><div><h2>Upcoming content mix</h2><p>Queue counts for the next seven days compared with your targets.</p></div></div><div id="calendar-mix"></div></article>
+        <article class="panel"><div class="panel-head"><div><h2>Recurring series</h2><p>Use an approved edition for upcoming slots. Change editions without resetting the schedule.</p></div></div><div id="series-list"></div>
           <form id="series" class="form-grid inline-form"><label>Series ID<input name="id" required></label><label>Draft ID<input name="draft" required></label><label>Version<input name="version" type="number" min="1" required></label><label>Start after<input name="cursor" type="datetime-local" required></label><button class="fit">Create series</button></form>
         </article>
       </section>
@@ -93,11 +94,14 @@
         <article class="panel"><div class="panel-head"><div><h2>Actions</h2><p id="ledger-mode"></p></div></div><div id="all-queue"></div></article>
         <article class="panel"><div class="panel-head"><div><h2>Timeline</h2><p>Expand an event to inspect its recorded facts.</p></div></div><div id="events"></div></article>
         <article class="panel"><div class="panel-head"><div><h2>Sandbox receipts</h2></div></div><div id="receipts"></div></article>
+        <article class="panel"><div class="panel-head"><div><h2>Simulated provider calls</h2></div></div><div id="provider-calls"></div></article>
       </section>
       <section data-page="policy" hidden>
         <div class="heading"><div><h1>Account policy</h1><p class="lead">Set editorial defaults, source permissions and calendar limits.</p></div><button id="export" class="secondary">Export policy</button></div>
         <article class="panel"><form id="policy" class="form-grid">
           <label>Topic<input name="topic" required></label><label>Language tag<input name="language" required></label><label class="wide">Voice<textarea name="voice" rows="2" required></textarea></label>
+          <label>Maximum characters per part <small>Optional. Default is 250.</small><input name="maxPartCharacters" type="number" min="1" max="250"></label>
+          <label>Blocked phrases <small>One phrase per line.</small><textarea name="blockedPhrases" rows="2"></textarea></label>
           <label>Evergreen mix %<input name="evergreen" type="number" min="0" max="100" required></label><label>Source alert mix %<input name="alert" type="number" min="0" max="100" required></label>
           <label>Series mix %<input name="series" type="number" min="0" max="100" required></label><label>Citation freshness (hours)<input name="freshHours" type="number" min="1" max="8760" required></label>
           <label>IANA time zone<input name="zone" required></label><label>Cadence<select name="preset"><option>10m</option><option>20m</option><option>30m</option><option>hourly</option><option>daily</option><option>twice-daily</option><option>thrice-daily</option><option>weekly</option><option>twice-weekly</option><option>thrice-weekly</option><option>custom</option></select></label>

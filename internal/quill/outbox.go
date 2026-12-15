@@ -130,6 +130,7 @@ type Facts struct {
 	Approved       bool   `json:"approved"`
 	Latest         bool   `json:"latest"`
 	LanguageOK     bool   `json:"languageOK"`
+	CopyIssue      string `json:"copyIssue,omitempty"`
 	Quiet          bool   `json:"quiet"`
 	Capped         bool   `json:"capped"`
 	Trend          bool   `json:"trend"`
@@ -167,6 +168,8 @@ func Decide(f Facts) string {
 		return "superseded_draft"
 	case !f.LanguageOK:
 		return "language_policy_changed"
+	case f.CopyIssue != "":
+		return f.CopyIssue
 	case !f.CitationOK:
 		return "citation_stale_or_unapproved"
 	case f.Quiet:
@@ -183,6 +186,9 @@ func Decide(f Facts) string {
 func gather(ctx context.Context, tx pgx.Tx, account Account, a Action, d Draft, mode string, paused bool, now time.Time) (Facts, error) {
 	f := Facts{Rule: RuleSet, PolicyRevision: account.Revision, DraftHash: Hash(d), Kind: d.Kind, Provider: mode, Disabled: mode != "sandbox",
 		Paused: paused || account.Policy.Paused, LanguageOK: d.Language == account.Policy.Language, CitationOK: true, Replies: account.Policy.Replies, AI: d.AI}
+	if issue := account.Policy.CheckCopy(d.Parts); issue != nil {
+		f.CopyIssue = issue.Code
+	}
 	p, err := compileCalendar(account.Policy.Calendar)
 	if err != nil {
 		return f, err
@@ -367,15 +373,15 @@ func (w Worker) Dispatch(ctx context.Context, account string, claim Claim, now t
 		if w.Fault != nil {
 			fault = w.Fault(act)
 		}
-		switch fault {
-		case FaultRateLimit:
-			return retry(ctx, tx, account, act, now, "rate_limited", 60*time.Second)
-		case FaultTransport:
+		if fault == FaultTransport {
 			return transition(ctx, tx, account, act, now, "unknown", "transport_unknown", now.Add(15*time.Second))
 		}
-		receipt, err := w.Store.sandboxSend(ctx, account, act, d, now)
+		receipt, err := w.Store.sandboxSend(ctx, account, act, d, now, fault == FaultRateLimit)
 		if err != nil {
 			return err
+		}
+		if fault == FaultRateLimit {
+			return retry(ctx, tx, account, act, now, "rate_limited", 60*time.Second)
 		}
 		if fault == FaultAckLost {
 			return transition(ctx, tx, account, act, now, "unknown", "ack_unknown", now.Add(15*time.Second))
@@ -439,17 +445,58 @@ func (s *Store) sandboxReceipt(ctx context.Context, q queryOne, key string) (Pro
 	}
 	return r, err == nil, err
 }
-func (s *Store) sandboxSend(ctx context.Context, account string, a Action, d Draft, now time.Time) (ProviderReceipt, error) {
+func (s *Store) sandboxSend(ctx context.Context, account string, a Action, d Draft, now time.Time, rateLimited bool) (ProviderReceipt, error) {
 	r := ProviderReceipt{a.Key, account, "sim-" + a.Key, Hash(d.Parts), now.UTC(), true}
-	_, err := s.sink.Exec(ctx, `INSERT INTO sandbox_receipts VALUES($1,$2,$3,$4,$5) ON CONFLICT(delivery_key) DO NOTHING`, r.Key, r.Account, r.ID, r.BodyHash, r.At)
-	if err != nil {
-		return r, err
-	}
-	actual, found, err := s.sandboxReceipt(ctx, s.sink, a.Key)
-	if err == nil && (!found || actual.Account != account || actual.BodyHash != r.BodyHash) {
-		err = conflict("provider receipt collision")
-	}
+	var actual ProviderReceipt
+	err := pgx.BeginFunc(ctx, s.sink, func(tx pgx.Tx) error {
+		outcome := "accepted"
+		if rateLimited {
+			outcome = "rate_limited"
+		}
+		// Record every call, even when a previous call already used the key.
+		// This table lives on the provider side of the outbox transaction.
+		_, err := tx.Exec(ctx, `INSERT INTO sandbox_calls(account,delivery_key,body_hash,called_at,outcome)
+			VALUES($1,$2,$3,$4,$5)`, r.Account, r.Key, r.BodyHash, r.At, outcome)
+		if err != nil || rateLimited {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO sandbox_receipts VALUES($1,$2,$3,$4,$5) ON CONFLICT(delivery_key) DO NOTHING`, r.Key, r.Account, r.ID, r.BodyHash, r.At)
+		if err != nil {
+			return err
+		}
+		var found bool
+		actual, found, err = s.sandboxReceipt(ctx, tx, a.Key)
+		if err == nil && (!found || actual.Account != account || actual.BodyHash != r.BodyHash) {
+			return conflict("provider receipt collision")
+		}
+		return err
+	})
 	return actual, err
+}
+
+type ProviderCall struct {
+	Sequence int64     `json:"sequence"`
+	Account  string    `json:"account"`
+	Key      string    `json:"key"`
+	BodyHash string    `json:"bodyHash"`
+	At       time.Time `json:"at"`
+	Outcome  string    `json:"outcome"`
+}
+
+func (s *Store) ProviderCalls(ctx context.Context, account string, after int64, limit int) ([]ProviderCall, error) {
+	if after < 0 || limit < 1 || limit > 5000 {
+		return nil, invalid("invalid sandbox call page")
+	}
+	rows, err := s.db.Query(ctx, `SELECT sequence,delivery_key,body_hash,called_at,outcome FROM sandbox_calls
+		WHERE account=$1 AND sequence>$2 ORDER BY sequence LIMIT $3`, account, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProviderCall, error) {
+		call := ProviderCall{Account: account}
+		err := row.Scan(&call.Sequence, &call.Key, &call.BodyHash, &call.At, &call.Outcome)
+		return call, err
+	})
 }
 func (s *Store) Receipts(ctx context.Context, account, after string, limit int) ([]ProviderReceipt, error) {
 	if limit < 1 || limit > 5000 {

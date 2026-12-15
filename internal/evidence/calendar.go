@@ -117,6 +117,11 @@ func calendarCases() []CalendarCase {
 	} {
 		cases = append(cases, CalendarCase{Name: test.name, Spec: quill.Calendar{Zone: test.zone, Preset: "custom", Times: test.times, Quiet: test.quiet, DailySlots: test.cap, Missed: "skip"}, After: stamp(test.from), Through: stamp(test.to)})
 	}
+	cases = append(cases, CalendarCase{
+		Name:  "opposite sides of the date line",
+		Spec:  quill.Calendar{Zone: "Pacific/Pago_Pago", Preset: "custom", Times: []string{"23:15"}, DailySlots: 1, Missed: "skip"},
+		After: stamp("2026-01-02T00:02:00+14:00"), Through: stamp("2026-01-02T00:15:30+14:00"),
+	})
 	return cases
 }
 func captureCalendar() ([]CalendarCase, error) {

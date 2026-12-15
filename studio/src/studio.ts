@@ -1,15 +1,17 @@
 type QuietHours = {start: string; end: string};
 type Calendar = {zone: string; preset: string; days?: number[]; times?: string[]; quiet?: QuietHours; missed: string; catchUp: number; dailySlots: number};
 type SourceRule = {id: string; url: string; license: string};
-type Policy = {version: number; topic: string; voice: string; language: string; mix: {evergreen: number; alert: number; series: number}; calendar: Calendar; dailyCap: number; freshHours: number; sources: SourceRule[]; replies: boolean; paused: boolean};
+type Policy = {version: number; topic: string; voice: string; language: string; style?: {maxPartCharacters?: number; blockedPhrases?: string[]}; mix: {evergreen: number; alert: number; series: number}; calendar: Calendar; dailyCap: number; freshHours: number; sources: SourceRule[]; replies: boolean; paused: boolean};
 type Source = {digest: string; id: string; topic: string; title: string; text: string; kind: string; url: string; published: string; captured: string; license: string};
 type Suggestion = {source: Source; related: string[]; freshness: number; reason: string};
 type Draft = {id: string; version: number; kind: string; topic: string; language: string; parts: string[]; citations: string[]; interaction?: string; ai: boolean};
 type Action = {id: string; draft: string; version: number; state: string; reason: string; due: string; attempts: number; receipt?: string};
 type Slot = {utc: string; local: string};
 type Series = {id: string; draft: string; version: number; cursor: string; active: boolean};
-type StudioData = {account: {id: string; revision: number; policy: Policy}; mode: string; globalPause: boolean; now: string; actions: Action[]; research: Suggestion[]; drafts: Draft[]; slots: Slot[]; series: Series[]};
+type MixRow = {kind: string; targetPercent: number; queued: number};
+type StudioData = {mix: MixRow[]; account: {id: string; revision: number; policy: Policy}; mode: string; globalPause: boolean; now: string; actions: Action[]; research: Suggestion[]; drafts: Draft[]; slots: Slot[]; series: Series[]};
 type TimelineEvent = {sequence: number; action?: string; at: string; kind: string; data: unknown};
+type ProviderCall = {key: string; outcome: string; at: string};
 type Receipt = {id: string; bodyHash: string; at: string; simulated: boolean};
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => {
@@ -79,7 +81,6 @@ async function api<T>(path: string, data?: unknown): Promise<T> {
 let data: StudioData | undefined;
 let topicFilter = "";
 let events: TimelineEvent[] = [];
-let eventsPrimed = false;
 let eventsDone = false;
 
 function row(title: string, subtitle: string, right?: HTMLElement) {
@@ -178,7 +179,8 @@ function parts(text: string) {
 }
 function preview() {
   const body = parts(value(form("draft"), "body"));
-  byId("preview-count").textContent = body.length ? body.map(part => [...part].length + "/250").join(" · ") : "250 characters per part";
+  const cap = data?.account.policy.style?.maxPartCharacters || 250;
+  byId("preview-count").textContent = body.length ? body.map(part => [...part].length + "/" + cap).join(" · ") : cap + " characters per part";
   fill("preview", body.map(part => element("p", part, "post")), "Write a post to preview it.");
   const citations = lines(value(form("draft"), "citations"));
   byId("preview-citations").replaceChildren(...citations.map(digest => {
@@ -191,6 +193,7 @@ function writePolicy(policy: Policy) {
   const calendar = policy.calendar;
   const values = {
     topic: policy.topic, language: policy.language, voice: policy.voice, ...policy.mix,
+    maxPartCharacters: policy.style?.maxPartCharacters || "", blockedPhrases: policy.style?.blockedPhrases?.join("\n") ?? "",
     freshHours: policy.freshHours, dailyCap: policy.dailyCap, zone: calendar.zone, preset: calendar.preset,
     days: calendar.days?.join(",") ?? "", times: calendar.times?.join(",") ?? "",
     quietStart: calendar.quiet?.start ?? "", quietEnd: calendar.quiet?.end ?? "", missed: calendar.missed,
@@ -208,8 +211,11 @@ function readPolicy(f: HTMLFormElement): Policy {
     calendar.times = list(value(f,"times"));
   }
   if (value(f,"quietStart") || value(f,"quietEnd")) calendar.quiet = {start: value(f,"quietStart"), end: value(f,"quietEnd")};
+  const cap = Number(value(f,"maxPartCharacters"));
+  const phrases = lines(value(f,"blockedPhrases"));
+  const style = cap || phrases.length ? {maxPartCharacters: cap, blockedPhrases: phrases} : undefined;
   return {
-    version: 1, topic: value(f,"topic"), voice: value(f,"voice"), language: value(f,"language"),
+    version: 1, style, topic: value(f,"topic"), voice: value(f,"voice"), language: value(f,"language"),
     mix: {evergreen: +value(f,"evergreen"), alert: +value(f,"alert"), series: +value(f,"series")},
     dailyCap: +value(f,"dailyCap"), freshHours: +value(f,"freshHours"), calendar,
     sources: lines(value(f,"sources")).map(line => {
@@ -219,6 +225,38 @@ function readPolicy(f: HTMLFormElement): Policy {
     }),
     replies: checked(f,"replies"), paused: checked(f,"paused")
   };
+}
+function seriesEntry(series: Series) {
+  const entry = row(series.id, `${series.draft} v${series.version} · Cursor ${localDate(series.cursor)}`,
+    button(series.active ? "Disable" : "Enable", () => {
+      void mutate("series-status", {id:series.id,active:!series.active}, "Series updated.");
+    }));
+  const details = element("details", undefined, "details");
+  const edit = element("form", undefined, "form-grid inline-form");
+  const draftLabel = element("label", "Next draft ID");
+  const draft = element("input");
+  draft.value = series.draft;
+  draft.required = true;
+  draftLabel.append(draft);
+  const versionLabel = element("label", "Next approved version");
+  const version = element("input");
+  version.type = "number";
+  version.min = "1";
+  version.required = true;
+  version.value = String(series.version);
+  versionLabel.append(version);
+  edit.append(draftLabel, versionLabel, element("button", "Save edition", "fit"));
+  edit.addEventListener("submit", event => {
+    event.preventDefault();
+    void mutate("series-edition", {
+      id: series.id,
+      expected: {draft: series.draft, version: series.version},
+      next: {draft: draft.value, version: version.valueAsNumber}
+    }, "Series edition updated.");
+  });
+  details.append(element("summary", "Change edition"), edit);
+  entry.append(details);
+  return entry;
 }
 function render(d: StudioData, resetPolicy: boolean) {
   const policy = d.account.policy;
@@ -244,10 +282,13 @@ function render(d: StudioData, resetPolicy: boolean) {
   fill("research-list", suggestions.map(researchCard), "No matching source snapshots.");
   fill("desk-slots", slots.slice(0, 6).map(slotEntry), "No upcoming slots.");
   fill("calendar-slots", slots.map(slotEntry), "No slots in this window.");
+  const kindNames: Record<string,string> = {evergreen:"Evergreen",alert:"Source alerts",series:"Series"};
+  fill("calendar-mix",d.mix.map(item => row(kindNames[item.kind] ?? item.kind,
+    `${item.targetPercent}% target`,pill(`${item.queued} queued`))),"No mix targets.");
   fill("draft-history", (d.drafts ?? []).map(draftEntry), "No draft versions yet.");
-  fill("series-list", (d.series ?? []).map(series => row(series.id, `${series.draft} v${series.version} · Cursor ${localDate(series.cursor)}`,
-    button(series.active ? "Disable" : "Enable", () => { void mutate("series-status", {id:series.id,active:!series.active}, "Series updated."); }))), "No recurring series.");
+  fill("series-list", (d.series ?? []).map(seriesEntry), "No recurring series.");
   if (resetPolicy) writePolicy(policy);
+  preview();
 }
 async function refresh(resetPolicy = true) {
   const first = data === undefined;
@@ -262,15 +303,15 @@ async function refreshLedger(reset: boolean) {
     events.push(...page);
     eventsDone = page.length < 500;
   }
-  eventsPrimed = true;
   byId<HTMLButtonElement>("load-events").disabled = eventsDone;
   fill("events", [...events].reverse().map(event => {
     const node = element("details", undefined, "row");
     node.append(element("summary", `${human(event.kind)} · ${event.action ?? "account"} · ${localDate(event.at)}`), element("pre",JSON.stringify(event.data,null,2),"details"));
     return node;
   }),"No events recorded.");
-  const receipts = await api<Receipt[]>("receipts") ?? [];
-  fill("receipts", receipts.map(receipt => row(receipt.id,localDate(receipt.at) + " · " + receipt.bodyHash,pill("simulated"))),"No sandbox receipts.");
+  const [receipts, calls] = await Promise.all([api<Receipt[] | null>("receipts"), api<ProviderCall[] | null>("provider-calls")]);
+  fill("provider-calls", (calls ?? []).map(call => row(call.key, localDate(call.at), pill(human(call.outcome)))), "No simulated calls recorded.");
+  fill("receipts", (receipts ?? []).map(receipt => row(receipt.id,localDate(receipt.at) + " · " + receipt.bodyHash,pill("simulated"))),"No sandbox receipts.");
 }
 async function mutate(path: string, body: unknown, message: string) {
   try {
@@ -297,7 +338,7 @@ function route() {
     if (a.getAttribute("href") === "#" + name) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");
   }
-  if (name === "ledger" && !eventsPrimed) void refreshLedger(true).catch(error => announce(String(error),true));
+  if (name === "ledger") void refreshLedger(true).catch(error => announce(String(error),true));
 }
 
 bind("draft","draft",f => ({

@@ -52,10 +52,25 @@ try {
   await page.getByRole("heading",{name:"Market debate"}).waitFor();
   checks.push("research shows source and trend snapshots");
 
+  await page.getByRole("link",{name:"Account policy",exact:true}).click();
+  const policy=page.locator("#policy");
+  await policy.locator("[name=maxPartCharacters]").fill("90");
+  await policy.locator("[name=blockedPhrases]").fill("limited offer");
+  await policy.getByRole("button",{name:"Save policy"}).click();
+  await page.getByRole("status").getByText("Policy saved.").waitFor();
+
   await page.getByRole("link",{name:"Composer",exact:true}).click();
   const draft=page.locator("#draft");
   await draft.locator("[name=id]").fill("browser-story");
+  await draft.locator("[name=body]").fill("A LIMITED, OFFER appears here.");
+  await draft.getByRole("button",{name:"Save version"}).click();
+  await page.getByRole("status").getByText('contains blocked phrase "limited offer"',{exact:false}).waitFor();
+  await draft.locator("[name=body]").fill("これは図書館からのお知らせです。");
+  await draft.getByRole("button",{name:"Save version"}).click();
+  await page.getByRole("status").getByText("uses an unexpected script",{exact:false}).waitFor();
   await draft.locator("[name=body]").fill("A browser-authored sandbox post.");
+  assert.match(await page.locator("#preview-count").textContent(),/\/90$/);
+  checks.push("policy cap is reflected in the preview and the composer rejects blocked phrases and unexpected scripts");
   await page.locator("#preview").getByText("A browser-authored sandbox post.").waitFor();
   await draft.getByRole("button",{name:"Save version"}).click();
   await page.getByRole("status").getByText("Draft version saved.").waitFor();
@@ -73,8 +88,47 @@ try {
   await page.locator("#all-queue").getByText("browser-story-v1",{exact:true}).waitFor();
   assert.match(await page.locator("#all-queue .row").filter({hasText:"browser-story-v1"}).innerText(),/confirmed/);
   await page.locator("#receipts .row").nth(1).waitFor();
+  await page.locator("#provider-calls .row").nth(1).waitFor();
   assert.equal(await page.locator("#receipts .row").count(),2);
-  checks.push("normal studio entry points save, approve, schedule and confirm a sandbox post");
+  assert.equal(await page.locator("#provider-calls .row").count(),2);
+  checks.push("studio publishes a sandbox post with both the receipt and the provider-side call");
+
+  const post=async (route,data) => {
+    const response=await page.request.post(address+"/api/"+route,{data});
+    assert.equal(response.status(),200,await response.text());
+  };
+  for (const version of [1,2]) {
+    await post("draft",{id:"browser-series",version,kind:"series",topic:"Calendar",language:"en",
+      parts:[version===1 ? "Initial edition." : "Replacement edition."]});
+    await post("approve",{draft:"browser-series",version,reviewer:"editor"});
+  }
+  await post("schedule",{id:"planned-story",draft:"browser-story",version:1,due:"2026-03-13T14:00:00Z"});
+  await page.getByRole("link",{name:"Calendar",exact:true}).click();
+  const series=page.locator("#series");
+  await series.locator("[name=id]").fill("browser-weekly");
+  await series.locator("[name=draft]").fill("browser-series");
+  await series.locator("[name=version]").fill("1");
+  await series.locator("[name=cursor]").fill("2026-03-12T12:55");
+  await series.getByRole("button",{name:"Create series"}).click();
+  await page.getByRole("status").getByText("Series created.").waitFor();
+  const mix=page.locator("#calendar-mix .row").filter({hasText:"Evergreen"});
+  assert.match(await mix.innerText(),/50% target.*1 queued/s);
+  checks.push("calendar shows the upcoming queue alongside the configured mix target");
+  const seriesEntry=page.locator("#series-list .row").filter({hasText:"browser-weekly"});
+  const cursor=String(await seriesEntry.locator("small").textContent()).split("Cursor ")[1];
+  assert.ok(cursor);
+  await seriesEntry.getByText("Change edition",{exact:true}).click();
+  await seriesEntry.getByLabel("Next approved version").fill("2");
+  await seriesEntry.getByRole("button",{name:"Save edition"}).click();
+  await page.getByRole("status").getByText("Series edition updated.").waitFor();
+  assert.equal(await seriesEntry.locator("small").textContent(),"browser-series v2 · Cursor "+cursor);
+  await page.screenshot({path:resolve(dir,"quill-relay-calendar.png")});
+  await page.getByRole("button",{name:"Run due work"}).click();
+  await page.getByRole("status").getByText("Due work processed.").waitFor();
+  await page.getByRole("link",{name:"Delivery ledger",exact:true}).click();
+  await page.locator("#all-queue .row").filter({hasText:/browser-series v2.*confirmed/}).waitFor();
+  await page.locator("#provider-calls .row").nth(2).waitFor();
+  checks.push("new series edition preserves its cursor and the next slot publishes the new version");
 
   await page.getByRole("button",{name:"Pause publisher"}).click();
   await page.getByRole("status").getByText("Publisher paused.").waitFor();

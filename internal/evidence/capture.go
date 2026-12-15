@@ -13,7 +13,7 @@ import (
 
 const intents = 25000
 const batch = 100
-const evidenceVersion = 1
+const evidenceVersion = 2
 
 type Timing struct {
 	Feature string `json:"feature"`
@@ -24,6 +24,8 @@ type ResearchCase struct {
 	Results         []quill.Suggestion `json:"results"`
 	ExpectedPrimary string             `json:"expectedPrimary"`
 	ExpectedRelated []string           `json:"expectedRelated"`
+	CaptureTiming   Timing             `json:"captureTiming"`
+	GroupTiming     Timing             `json:"groupTiming"`
 }
 type Evidence struct {
 	Version       int              `json:"version"`
@@ -43,6 +45,9 @@ type Evidence struct {
 }
 
 func Capture(ctx context.Context, dsn, source string) (Evidence, error) {
+	if !sha.MatchString(source) {
+		return Evidence{}, fmt.Errorf("capture requires a full 40-character source SHA")
+	}
 	out := Evidence{Version: evidenceVersion, Source: source, Toolchain: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Inputs: inputDigest()}
 	db, err := quill.Open(ctx, dsn)
 	if err != nil {
@@ -70,7 +75,7 @@ func Capture(ctx context.Context, dsn, source string) (Evidence, error) {
 	}
 	logTime("virtual-week", len(out.Demo.Actions), start)
 	start = time.Now()
-	if out.Editorial, out.Research, err = editorial(ctx, db); err != nil {
+	if out.Editorial, out.Research, err = editorial(ctx, db, "edition"); err != nil {
 		return out, err
 	}
 	logTime("editorial-and-research", len(out.Editorial.Actions), start)
@@ -84,7 +89,7 @@ func Capture(ctx context.Context, dsn, source string) (Evidence, error) {
 }
 func inputDigest() string {
 	return quill.Hash([]any{evidenceVersion, intents, batch, quill.ExampleStart, quill.ExamplePolicy(), calendarCases(),
-		"10-way stress matrix v1", "multi-topic editorial corrections v1", "week demo v1"})
+		"10-way stress matrix v2 with provider calls", "multi-topic editorial corrections v2 with style policy", "week demo v2 with provider calls"})
 }
 func collect(ctx context.Context, db *quill.Store, account string) (quill.DemoResult, error) {
 	result := quill.DemoResult{Account: account}
@@ -119,6 +124,18 @@ func collect(ctx context.Context, db *quill.Store, account string) (quill.DemoRe
 			return result, err
 		}
 		result.Timeline = append(result.Timeline, page...)
+		if len(page) < 5000 {
+			break
+		}
+		sequence = page[len(page)-1].Sequence
+	}
+	sequence = 0
+	for {
+		page, err := db.ProviderCalls(ctx, account, sequence, 5000)
+		if err != nil {
+			return result, err
+		}
+		result.Calls = append(result.Calls, page...)
 		if len(page) < 5000 {
 			break
 		}
@@ -249,8 +266,7 @@ func stress(ctx context.Context, db *quill.Store, dsn string) (quill.DemoResult,
 	return collect(ctx, worker.Store, account)
 }
 
-func editorial(ctx context.Context, db *quill.Store) (quill.DemoResult, ResearchCase, error) {
-	const account = "edition"
+func editorial(ctx context.Context, db *quill.Store, account string) (quill.DemoResult, ResearchCase, error) {
 	var result quill.DemoResult
 	var research ResearchCase
 	now := quill.ExampleStart
@@ -262,6 +278,7 @@ func editorial(ctx context.Context, db *quill.Store) (quill.DemoResult, Research
 		return db.Capture(ctx, account, quill.Source{ID: "field-notes", Kind: kind, Topic: topic, Title: title, Text: text,
 			URL: "https://field-notes.example/" + path, Published: at, Captured: at})
 	}
+	captureStart := time.Now()
 	one, err := capture("rss", "Transit", "Station bicycle racks", "Station bicycle racks open beside the central station plaza on Monday.", "station", now)
 	if err != nil {
 		return result, research, err
@@ -284,7 +301,10 @@ func editorial(ctx context.Context, db *quill.Store) (quill.DemoResult, Research
 	}
 	research.ExpectedPrimary = primary.Digest
 	research.ExpectedRelated = []string{two.Digest, one.Digest}
+	research.CaptureTiming = Timing{"source-capture", 5, time.Since(captureStart).Nanoseconds()}
+	groupStart := time.Now()
 	research.Results, err = db.Research(ctx, account, "Transit", now.Add(time.Hour))
+	research.GroupTiming = Timing{"source-grouping", 5, time.Since(groupStart).Nanoseconds()}
 	if err != nil {
 		return result, research, err
 	}
@@ -307,6 +327,7 @@ func editorial(ctx context.Context, db *quill.Store) (quill.DemoResult, Research
 		id string
 	}{
 		{corrected, "corrected"},
+		{quill.Draft{ID: "style", Version: 1, Kind: "evergreen", Topic: "Garden", Language: "en", Parts: []string{"Support the garden with a limited offer."}}, "style"},
 		{quill.Draft{ID: "stale", Version: 1, Kind: "alert", Topic: "Garden", Language: "en", Parts: []string{"The garden shift starts at nine."}, Citations: []string{stale.Digest}}, "stale"},
 		{quill.Draft{ID: "outside", Version: 1, Kind: "discovery", Topic: "Transit", Language: "en", Parts: []string{"The racks are open on Monday."}, Citations: []string{discovery.Digest}}, "outside"},
 		{quill.Draft{ID: "reply", Version: 1, Kind: "reply", Topic: "Transit", Language: "en", Parts: []string{"Parking is next to the plaza."}, Interaction: "requested"}, "reply"},
@@ -320,6 +341,10 @@ func editorial(ctx context.Context, db *quill.Store) (quill.DemoResult, Research
 		if err = create(ctx, db, account, item.d, item.id, now.Add(2*time.Hour), due); err != nil {
 			return result, research, err
 		}
+	}
+	p.Style = &quill.Style{BlockedPhrases: []string{"limited offer"}}
+	if _, err = db.PutPolicy(ctx, account, 1, p, now.Add(3*time.Hour)); err != nil {
+		return result, research, err
 	}
 	w := quill.Worker{Store: db, Mode: "sandbox"}
 	if _, err = w.Run(ctx, account, tomorrow, 50); err != nil {

@@ -46,7 +46,8 @@ jobs:
           test "$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)" = "$source_sha"
           make build VERSION="$TAG"
           mkdir -p evidence/release
-          export ZONEINFO="$(go env GOROOT)/lib/time/zoneinfo.zip"
+          go_root="$(go env GOROOT)"
+          export ZONEINFO="$go_root/lib/time/zoneinfo.zip"
           /usr/bin/time -v bin/quill acceptance "$source_sha" evidence/quill-relay-acceptance.json.gz > evidence/verification.json 2> evidence/resource-use.txt
           cp evidence/quill-relay-acceptance.json.gz evidence/release/
           cp evidence/verification.json evidence/resource-use.txt evidence/release/

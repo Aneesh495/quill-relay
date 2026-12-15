@@ -38,6 +38,7 @@ type dashboard struct {
 	Research    []quill.Suggestion `json:"research"`
 	Series      []quill.Series     `json:"series"`
 	Slots       []quill.Slot       `json:"slots"`
+	Mix         []quill.MixRow     `json:"mix"`
 }
 
 type operation func(http.ResponseWriter, *http.Request) (any, error)
@@ -124,7 +125,11 @@ func (s Studio) dashboard(r *http.Request) (dashboard, error) {
 	if d.Series, err = s.DB.SeriesList(ctx, s.Account); err != nil {
 		return d, err
 	}
-	d.Slots, err = quill.Preview(d.Account.Policy.Calendar, d.Now, d.Now.AddDate(0, 0, 7))
+	windowEnd := d.Now.AddDate(0, 0, 7)
+	if d.Mix, err = s.DB.UpcomingMix(ctx, d.Account, d.Now, windowEnd); err != nil {
+		return d, err
+	}
+	d.Slots, err = quill.Preview(d.Account.Policy.Calendar, d.Now, windowEnd)
 	if len(d.Slots) > 100 {
 		d.Slots = d.Slots[:100]
 	}
@@ -169,6 +174,9 @@ func (s Studio) Handler(host string) http.Handler {
 	mux.HandleFunc("GET /api/receipts", api(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return s.DB.Receipts(r.Context(), s.Account, r.URL.Query().Get("after"), 300)
 	}))
+	mux.HandleFunc("GET /api/provider-calls", api(func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		return s.DB.ProviderCalls(r.Context(), s.Account, 0, 300)
+	}))
 	mux.HandleFunc("POST /api/policy", edit(s, func(ctx context.Context, v policyEdit, now time.Time) (any, error) {
 		return s.DB.PutPolicy(ctx, s.Account, v.Revision, v.Policy, now)
 	}))
@@ -200,6 +208,9 @@ func (s Studio) Handler(host string) http.Handler {
 	}))
 	mux.HandleFunc("POST /api/series", edit(s, func(ctx context.Context, v quill.Series, now time.Time) (any, error) {
 		return v, s.DB.AddSeries(ctx, s.Account, v, now)
+	}))
+	mux.HandleFunc("POST /api/series-edition", edit(s, func(ctx context.Context, v quill.EditionChange, now time.Time) (any, error) {
+		return s.DB.ChangeEdition(ctx, s.Account, v, now)
 	}))
 	mux.HandleFunc("POST /api/series-status", edit(s, func(ctx context.Context, v seriesEdit, now time.Time) (any, error) {
 		return v, s.DB.SetSeries(ctx, s.Account, v.ID, v.Active, now)

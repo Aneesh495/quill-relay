@@ -83,3 +83,90 @@ func TestSeriesCursorAndFencedRecovery(t *testing.T) {
 		t.Fatalf("bounded recovery receipts: %v %v", receipts, err)
 	}
 }
+
+func TestSeriesEditionKeepsTheCursorAndPublishesTheNextDraft(t *testing.T) {
+	ctx, db, dsn := acceptanceDatabase(t)
+	account := fmt.Sprintf("edition-%x", time.Now().UnixNano())
+	start := time.Date(2026, 8, 5, 8, 0, 0, 0, time.UTC)
+	p := ExamplePolicy()
+	p.Calendar = Calendar{Zone: "UTC", Preset: "daily", DailySlots: 1, Missed: "skip"}
+	if _, err := db.PutPolicy(ctx, account, 0, p, start); err != nil {
+		t.Fatal(err)
+	}
+	save := func(version int, text string, now time.Time) {
+		t.Helper()
+		d := Draft{ID: "notes", Version: version, Kind: "series", Topic: "Research", Language: "en", Parts: []string{text}}
+		if err := db.SaveDraft(ctx, account, d, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve := func(version int, now time.Time) {
+		t.Helper()
+		if err := db.Approve(ctx, account, Approval{"notes", version, "editor"}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstClock := start.Add(time.Hour)
+	secondClock := firstClock.AddDate(0, 0, 1)
+	save(1, "First field note.", start)
+	approve(1, start)
+	if err := db.AddSeries(ctx, account, Series{ID: "field", Draft: "notes", Version: 1, Cursor: start}, start); err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.AdvanceSeries(ctx, account, "field", firstClock)
+	if err != nil || len(first) != 1 || first[0].Version != 1 {
+		t.Fatalf("first edition: %v %v", first, err)
+	}
+	if _, err = (Worker{Store: db, Mode: "sandbox"}).Run(ctx, account, firstClock, 10); err != nil {
+		t.Fatal(err)
+	}
+	editTime := firstClock.Add(time.Hour)
+	save(2, "Second field note.", editTime)
+	change := EditionChange{"field", Edition{"notes", 1}, Edition{"notes", 2}}
+	if _, err = db.ChangeEdition(ctx, account, change, editTime); err == nil {
+		t.Fatal("accepted an unapproved edition")
+	}
+	approve(2, editTime)
+	for i := 0; i < 2; i++ {
+		series, err := db.ChangeEdition(ctx, account, change, editTime)
+		if err != nil || series.Version != 2 || !series.Cursor.Equal(firstClock) {
+			t.Fatalf("edition change lost cursor: %+v %v", series, err)
+		}
+	}
+	alternative := Draft{ID: "alternative", Version: 1, Kind: "series", Topic: "Research", Language: "en", Parts: []string{"Alternative field note."}}
+	if err = db.SaveDraft(ctx, account, alternative, editTime); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Approve(ctx, account, Approval{alternative.ID, 1, "editor"}, editTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ChangeEdition(ctx, account, EditionChange{"field", change.Expected, Edition{alternative.ID, 1}}, editTime); err == nil {
+		t.Fatal("a stale editor replaced the current edition")
+	}
+	reopened, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	second, err := reopened.AdvanceSeries(ctx, account, "field", secondClock)
+	if err != nil || len(second) != 1 || second[0].Version != 2 || second[0].ID == first[0].ID {
+		t.Fatalf("second edition: %v %v", second, err)
+	}
+	actions, err := reopened.Actions(ctx, account, "", 10)
+	if err != nil || len(actions) != 2 {
+		t.Fatalf("expected two pinned slots: %v %v", actions, err)
+	}
+	if _, err = (Worker{Store: reopened, Mode: "sandbox"}).Run(ctx, account, secondClock, 10); err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := reopened.Receipts(ctx, account, "", 10)
+	if err != nil || len(receipts) != 2 {
+		t.Fatalf("expected two editions accepted: %v %v", receipts, err)
+	}
+	for _, receipt := range receipts {
+		if receipt.Key == second[0].Key && receipt.BodyHash == Hash([]string{"Second field note."}) {
+			return
+		}
+	}
+	t.Fatal("the second slot did not publish the new edition")
+}

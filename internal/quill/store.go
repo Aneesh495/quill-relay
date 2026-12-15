@@ -13,6 +13,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed provider-schema.sql
+var providerSchema string
+
 type Store struct {
 	db   *pgxpool.Pool
 	sink *pgxpool.Pool
@@ -57,18 +60,19 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err := tx.QueryRow(ctx, "SELECT coalesce(max(version),0) FROM quill_schema").Scan(&version); err != nil {
 			return err
 		}
-		switch version {
-		case Version:
-			return nil
-		case 0:
-			if _, err := tx.Exec(ctx, schema); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, "INSERT INTO quill_schema VALUES ($1)", Version)
-			return err
-		default:
+		migrations := []string{schema, providerSchema}
+		if version < 0 || version > len(migrations) {
 			return conflict("unsupported database schema %d", version)
 		}
+		for i := version; i < len(migrations); i++ {
+			if _, err := tx.Exec(ctx, migrations[i]); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO quill_schema VALUES ($1)", i+1); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
