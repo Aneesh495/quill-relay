@@ -80,6 +80,8 @@ async function api<T>(path: string, data?: unknown): Promise<T> {
 
 let data: StudioData | undefined;
 let topicFilter = "";
+let refreshVersion = 0;
+let pendingPolicyReset = false;
 let events: TimelineEvent[] = [];
 let eventsDone = false;
 
@@ -291,9 +293,21 @@ function render(d: StudioData, resetPolicy: boolean) {
   preview();
 }
 async function refresh(resetPolicy = true) {
+  const version = ++refreshVersion;
+  pendingPolicyReset ||= resetPolicy;
+  let response: StudioData;
+  try {
+    response = await api<StudioData>("studio?topic=" + encodeURIComponent(topicFilter));
+  } catch (error) {
+    if (version === refreshVersion) throw error;
+    return;
+  }
+  if (version !== refreshVersion) return;
   const first = data === undefined;
-  data = await api<StudioData>("studio?topic=" + encodeURIComponent(topicFilter));
-  render(data, resetPolicy);
+  data = response;
+  const shouldResetPolicy = pendingPolicyReset;
+  pendingPolicyReset = false;
+  render(data, shouldResetPolicy);
   if (first) clearDraft();
 }
 async function refreshLedger(reset: boolean) {
