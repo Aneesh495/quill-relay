@@ -84,6 +84,8 @@ let refreshVersion = 0;
 let pendingPolicyReset = false;
 let events: TimelineEvent[] = [];
 let eventsDone = false;
+let ledgerVersion = 0;
+let eventsLoading = false;
 
 function row(title: string, subtitle: string, right?: HTMLElement) {
   const entry = element("div", undefined, "row");
@@ -311,21 +313,34 @@ async function refresh(resetPolicy = true) {
   if (first) clearDraft();
 }
 async function refreshLedger(reset: boolean) {
+  if (!reset && (eventsLoading || eventsDone)) return;
   if (reset) { events = []; eventsDone = false; }
-  if (!eventsDone) {
+  const version = ++ledgerVersion;
+  const load = byId<HTMLButtonElement>("load-events");
+  eventsLoading = true;
+  load.disabled = true;
+  try {
     const page = await api<TimelineEvent[]>("timeline?after=" + (events.at(-1)?.sequence ?? 0)) ?? [];
+    if (version !== ledgerVersion) return;
     events.push(...page);
     eventsDone = page.length < 500;
+    fill("events", [...events].reverse().map(event => {
+      const node = element("details", undefined, "row");
+      node.append(element("summary", `${human(event.kind)} · ${event.action ?? "account"} · ${localDate(event.at)}`), element("pre",JSON.stringify(event.data,null,2),"details"));
+      return node;
+    }),"No events recorded.");
+    const [receipts, calls] = await Promise.all([api<Receipt[] | null>("receipts"), api<ProviderCall[] | null>("provider-calls")]);
+    if (version !== ledgerVersion) return;
+    fill("provider-calls", (calls ?? []).map(call => row(call.key, localDate(call.at), pill(human(call.outcome)))), "No simulated calls recorded.");
+    fill("receipts", (receipts ?? []).map(receipt => row(receipt.id,localDate(receipt.at) + " · " + receipt.bodyHash,pill("simulated"))),"No sandbox receipts.");
+  } catch (error) {
+    if (version === ledgerVersion) throw error;
+  } finally {
+    if (version === ledgerVersion) {
+      eventsLoading = false;
+      load.disabled = eventsDone;
+    }
   }
-  byId<HTMLButtonElement>("load-events").disabled = eventsDone;
-  fill("events", [...events].reverse().map(event => {
-    const node = element("details", undefined, "row");
-    node.append(element("summary", `${human(event.kind)} · ${event.action ?? "account"} · ${localDate(event.at)}`), element("pre",JSON.stringify(event.data,null,2),"details"));
-    return node;
-  }),"No events recorded.");
-  const [receipts, calls] = await Promise.all([api<Receipt[] | null>("receipts"), api<ProviderCall[] | null>("provider-calls")]);
-  fill("provider-calls", (calls ?? []).map(call => row(call.key, localDate(call.at), pill(human(call.outcome)))), "No simulated calls recorded.");
-  fill("receipts", (receipts ?? []).map(receipt => row(receipt.id,localDate(receipt.at) + " · " + receipt.bodyHash,pill("simulated"))),"No sandbox receipts.");
 }
 async function mutate(path: string, body: unknown, message: string) {
   try {
