@@ -141,6 +141,34 @@ try {
   assert.equal(request.status(),403);
   checks.push("cross-origin mutation is rejected");
 
+  const paging=await browser.newPage({timezoneId:"UTC"});
+  const makeEvents=(start,count)=>Array.from({length:count},(_,index)=>({
+    sequence:start+index,kind:"queued",action:"fixture-"+(start+index),at:"2026-03-12T14:00:00Z",data:{}
+  }));
+  let releasePage;
+  const secondPage=new Promise(resolve=>{releasePage=resolve;});
+  await paging.route("**/api/timeline?*",async route=>{
+    const after=Number(new URL(route.request().url()).searchParams.get("after"));
+    if(after===500) await secondPage;
+    await route.fulfill({json:after===500 ? makeEvents(501,1) : makeEvents(1,500)});
+  });
+  try {
+    await paging.goto(address);
+    await paging.getByRole("link",{name:"Delivery ledger",exact:true}).click();
+    await paging.locator("#events .row").nth(499).waitFor();
+    const load=paging.getByRole("button",{name:"Load next events"});
+    await load.click();
+    assert.equal(await load.isDisabled(),true,"the paging control should disable while the response is pending");
+    releasePage();
+    await paging.locator("#events .row").nth(500).waitFor();
+    assert.equal(await paging.locator("#events .row").count(),501);
+    assert.equal(await load.isDisabled(),true,"the last page disables the paging control");
+    checks.push("delivery ledger disables duplicate page loads and appends the last page once");
+  } finally {
+    releasePage();
+    await paging.close();
+  }
+
   const mobile=await browser.newPage({viewport:{width:390,height:844},timezoneId:"UTC",isMobile:true,deviceScaleFactor:1});
   mobile.on("pageerror",error => errors.push(error.message));
   await mobile.goto(disabled);
