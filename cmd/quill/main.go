@@ -93,6 +93,12 @@ func run(ctx context.Context, args []string) error {
 		}
 		return err
 	}
+	// serve and work describe their flags without touching the database, so
+	// answer a help request before QUILL_DATABASE_URL is required.
+	if (args[0] == "serve" || args[0] == "work") && asksHelp(args[1:]) {
+		studioFlagSet(args[0], os.Stdout).PrintDefaults()
+		return nil
+	}
 	dsn := os.Getenv("QUILL_DATABASE_URL")
 	if dsn == "" {
 		return errors.New("QUILL_DATABASE_URL is required")
@@ -188,14 +194,58 @@ func output(value any) error {
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
 }
-func studio(ctx context.Context, db *quill.Store, command string, args []string) error {
+
+// asksHelp reports whether the flag package would treat these arguments as a
+// help request. Scanning stops at "--", after which arguments are positional.
+func asksHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "-h" || arg == "-help" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+type studioOptions struct {
+	flags    *flag.FlagSet
+	account  *string
+	address  *string
+	mode     *string
+	at       *string
+	useDemo  *bool
+	interval *time.Duration
+}
+
+func studioFlagSet(command string, output io.Writer) *flag.FlagSet {
+	return studioFlags(command, output).flags
+}
+
+func studioFlags(command string, output io.Writer) studioOptions {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	account := flags.String("account", "editorial", "account ID")
-	address := flags.String("listen", "127.0.0.1:7345", "IPv4 loopback HTTP address")
-	mode := flags.String("mode", "disabled", "disabled or sandbox")
-	at := flags.String("at", "", "freeze the virtual sandbox clock at RFC3339 time")
-	useDemo := flags.Bool("demo", false, "initialize the account with the virtual week")
-	interval := flags.Duration("interval", 0, "worker interval, zero for one pass")
+	flags.SetOutput(output)
+	return studioOptions{
+		flags:    flags,
+		account:  flags.String("account", "editorial", "account ID"),
+		address:  flags.String("listen", "127.0.0.1:7345", "IPv4 loopback HTTP address"),
+		mode:     flags.String("mode", "disabled", "disabled or sandbox"),
+		at:       flags.String("at", "", "freeze the virtual sandbox clock at RFC3339 time"),
+		useDemo:  flags.Bool("demo", false, "initialize the account with the virtual week"),
+		interval: flags.Duration("interval", 0, "worker interval, zero for one pass"),
+	}
+}
+
+func studio(ctx context.Context, db *quill.Store, command string, args []string) error {
+	options := studioFlags(command, os.Stderr)
+	flags := options.flags
+	account := options.account
+	address := options.address
+	mode := options.mode
+	at := options.at
+	useDemo := options.useDemo
+	interval := options.interval
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
