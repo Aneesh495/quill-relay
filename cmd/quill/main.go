@@ -38,6 +38,12 @@ func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
+	// Help describes the commands and does not need a database, so answer it
+	// before QUILL_DATABASE_URL is required or a connection is opened.
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Println(usage)
+		return nil
+	}
 	switch args[0] {
 	case "version":
 		fmt.Println(version)
