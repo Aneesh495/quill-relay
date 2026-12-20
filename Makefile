@@ -23,7 +23,7 @@ demo: build
 
 test:
 	npm run build
-	node --test scripts/studio-refresh.test.mjs
+	node --test scripts/studio-refresh.test.mjs scripts/local-db.test.mjs
 	scripts/local-db go test ./...
 	go vet ./...
 
