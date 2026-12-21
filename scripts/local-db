@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if (( $# == 0 )); then
+  printf 'Usage: local-db COMMAND [ARG...]\n' >&2
+  exit 2
+fi
 if [[ -n "${QUILL_DATABASE_URL:-}" ]]; then exec "$@"; fi
 for exe in initdb pg_ctl createdb; do
   command -v "$exe" >/dev/null || { echo "PostgreSQL executables are required or set QUILL_DATABASE_URL" >&2; exit 1; }

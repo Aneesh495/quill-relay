@@ -41,3 +41,14 @@ test("failed sandbox startup reports the PostgreSQL diagnostic before cleanup", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("missing command is a usage error even with an existing database URL", () => {
+  const result = spawnSync("bash", [script], {
+    env: { ...process.env, QUILL_DATABASE_URL: "postgres://unused.invalid/db" },
+    encoding: "utf8", timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Usage: local-db COMMAND/);
+  assert.equal(result.stdout, "");
+});
