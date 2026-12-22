@@ -52,3 +52,28 @@ test("missing command is a usage error even with an existing database URL", () =
   assert.match(result.stderr, /Usage: local-db COMMAND/);
   assert.equal(result.stdout, "");
 });
+
+test("sandbox port is explicit and independent of the caller's PGPORT", () => {
+  const root = mkdtempSync(join(tmpdir(), "quill-db-port-test-"));
+  try {
+    const shim = (name, body) =>
+      writeFileSync(join(root, name), "#!/bin/sh\nset -eu\n" + body, { mode: 0o755 });
+    shim("initdb", 'mkdir -p "$2"\n');
+    shim("pg_ctl", 'if [ "$3" = "-l" ]; then printf "%s\\n" "$*" > "$TEST_SERVER"; fi\n');
+    shim("createdb", 'printf "%s\\n" "$*" > "$TEST_CLIENT"\n');
+    const server = join(root, "server");
+    const client = join(root, "client");
+    const result = spawnSync("bash", [script, "sh", "-c", 'printf "%s\\n" "$QUILL_DATABASE_URL"'], {
+      env: {...process.env, PATH: root + ":" + process.env.PATH, QUILL_DATABASE_URL: "",
+        PGPORT: "65000", TEST_SERVER: server, TEST_CLIENT: client},
+      encoding: "utf8", timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0);
+    assert.match(readFileSync(server, "utf8"), /-c port=5432(?: |$)/);
+    assert.match(readFileSync(client, "utf8"), /-p 5432(?: |$)/);
+    assert.match(result.stdout, /(?:^| )port=5432(?: |$)/m);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
